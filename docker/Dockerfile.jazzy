@@ -1,0 +1,12 @@
+FROM ros:jazzy-ros-base
+WORKDIR /ws
+COPY src ./src
+RUN apt-get update && apt-get install -y python3-pytest \
+ && rosdep update --rosdistro jazzy \
+ && rosdep install --from-paths src --ignore-src -r -y --rosdistro jazzy \
+ && rm -rf /var/lib/apt/lists/*
+RUN . /opt/ros/jazzy/setup.sh && colcon build
+RUN printf '#!/bin/bash\nsource /opt/ros/jazzy/setup.bash\nsource /ws/install/setup.bash\nexec "$@"\n' > /ws/entrypoint.sh \
+ && chmod +x /ws/entrypoint.sh
+ENTRYPOINT ["/ws/entrypoint.sh"]
+CMD ["bash"]

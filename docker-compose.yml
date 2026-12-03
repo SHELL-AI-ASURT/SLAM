@@ -1,0 +1,7 @@
+services:
+  jazzy:
+    build: {context: ., dockerfile: docker/Dockerfile.jazzy}
+    image: shell_slam:jazzy
+  humble:
+    build: {context: ., dockerfile: docker/Dockerfile.humble}
+    image: shell_slam:humble
