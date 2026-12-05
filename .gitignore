@@ -14,6 +14,14 @@ cmake-build-*/
 *~
 .DS_Store
 
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
 # ROS bags & temporary outputs
 *.db3
 *.mcap

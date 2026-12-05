@@ -1,0 +1,42 @@
+slam_mapper_node:
+  ros__parameters:
+    use_sim_time: true
+
+    # Topics
+    pointcloud_topic: "/scan/points"
+    odom_topic: "/slam/odometry/filtered"
+    optimized_path_topic: "/optimized_path"
+    map_topic: "/map"
+
+    # Frames (REP-105, no leading slashes)
+    map_frame: "map"
+    base_frame: "base_link"
+
+    # Fallback Velodyne -> base_link extrinsics (from robot.sdf) if TF is unavailable
+    fallback_sensor_offset: [-0.207889, 0.0, 0.924414]
+
+    # 2D Occupancy Grid geometry
+    grid_resolution: 0.10      # meters/cell
+    grid_width: 2000           # cells (200 m)
+    grid_height: 2000          # cells (200 m)
+    grid_origin_x: -100.0      # meters
+    grid_origin_y: -100.0      # meters
+
+    # Log-odds parameters
+    p_occ: 0.90
+    p_free: 0.30
+    log_odds_min: -4.0
+    log_odds_max: 4.0
+
+    # 3D PointCloud -> 2D virtual scan filtering (relative to base_link)
+    # Track baseline: road ~0.25m, curbs ~0.75m, walls ~1.75m
+    z_min: 0.25
+    z_max: 1.85
+    min_range: 0.80
+    max_range: 30.0
+    num_angular_bins: 720
+
+    # Publishing & keyframe caching
+    map_publish_rate_hz: 2.0
+    keyframe_distance: 0.50
+    loop_closure_rebuild_threshold: 0.15
