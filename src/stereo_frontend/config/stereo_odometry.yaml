@@ -1,0 +1,30 @@
+stereo_odometry:
+  ros__parameters:
+
+    # Coordinate frames
+    frame_id: base_link
+    odom_frame_id: visual_odom
+
+    # TF publishing
+    publish_tf: false
+
+    # Image synchronization
+    approx_sync: false
+    topic_queue_size: 10
+    sync_queue_size: 10
+
+    # Input configuration
+    subscribe_rgbd: false
+    image_transport: raw
+
+    # IMU configuration
+    wait_imu_to_init: false
+
+    # Tracking failure
+    publish_null_when_lost: false
+
+    # Time configuration
+    use_sim_time: false
+
+    # Clock configuration
+    use_sim_time: false
