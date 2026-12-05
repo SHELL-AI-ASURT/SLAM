@@ -24,6 +24,7 @@ setup(
     },
     entry_points={
         'console_scripts': [ 'slam_backend_node = slam_backend.slam_backend_node:main',
+                            
         ],
     },
 )
