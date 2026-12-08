@@ -1,0 +1,20 @@
+wheel_odometry:
+  ros__parameters:
+    input_topic: 'wheel/joint_states'
+    output_topic: 'wheel/odom'
+    left_wheel_name: 'wheel_left'
+    right_wheel_name: 'wheel_right'
+    wheel_radius: 0.10
+    wheel_separation: 0.60
+    odom_frame: 'odom'
+    base_frame: 'base_link'
+    publish_tf: false
+    max_dt: 1.0
+    k_xy: 0.01
+    k_yaw: 0.01
+    init_xy_std: 0.01
+    init_yaw_std: 0.001
+    k_v: 0.05
+    k_omega: 0.05
+    v_floor: 0.01
+    omega_floor: 0.01

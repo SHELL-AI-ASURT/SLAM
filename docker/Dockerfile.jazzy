@@ -1,0 +1,17 @@
+FROM ros:jazzy-ros-base
+
+# Install system and ROS dependencies
+RUN apt-get update && apt-get install -y \
+    python3-pytest \
+    python3-pip \
+    ros-jazzy-rtabmap-msgs \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Python dependencies (GTSAM and NumPy 1.x for OpenCV compatibility)
+RUN pip install gtsam "numpy<2" --break-system-packages
+
+# Set the working directory for when the container starts
+WORKDIR /workspace
+
+# Default command
+CMD ["bash"]

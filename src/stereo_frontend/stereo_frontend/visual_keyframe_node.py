@@ -1,12 +1,10 @@
-import rclpy
-from rclpy.node import Node
-
-from nav_msgs.msg import Odometry
-from rtabmap_msgs.msg import SensorData
+from math import atan2, cos, degrees, isfinite, radians, sin, sqrt
 
 from message_filters import Subscriber, TimeSynchronizer
-
-from math import sqrt, atan2, sin, cos, radians, degrees, isfinite
+from nav_msgs.msg import Odometry
+import rclpy
+from rclpy.node import Node
+from rtabmap_msgs.msg import SensorData
 from slam_interfaces.msg import VisualKeyframe
 
 
@@ -132,9 +130,9 @@ class VisualKeyframeNode(Node):
             )
 
     def save_keyframe(
-    self, x, y, theta,
-    num_features, valid_points,
-    odom_msg, features_msg
+        self, x, y, theta,
+        num_features, valid_points,
+        odom_msg, features_msg
     ):
 
         self.last_keyframe_pose = (x, y, theta)

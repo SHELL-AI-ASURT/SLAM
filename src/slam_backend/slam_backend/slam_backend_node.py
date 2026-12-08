@@ -1,18 +1,31 @@
+from math import atan2, cos, sin, sqrt
+import struct
+import zlib
+
+import cv2
+from geometry_msgs.msg import PoseStamped
+import gtsam
+from message_filters import ApproximateTimeSynchronizer, Subscriber
+from nav_msgs.msg import Odometry, Path
+import numpy as np
 import rclpy
 from rclpy.node import Node
-from nav_msgs.msg import Odometry, Path
-from geometry_msgs.msg import PoseStamped
-from math import sqrt, atan2, sin, cos
-
 from slam_interfaces.msg import VisualKeyframe
-from message_filters import Subscriber, ApproximateTimeSynchronizer
 
+"""import struct
+from math import atan2, cos, sin, sqrt
+import zlib
+
+import cv2
 import gtsam
 import numpy as np
-
-import zlib
-import struct
-import cv2
+from geometry_msgs.msg import PoseStamped
+import rclpy
+from message_filters import ApproximateTimeSynchronizer, Subscriber
+from nav_msgs.msg import Odometry, Path
+from rclpy.node import Node
+from slam_interfaces.msg import VisualKeyframe
+"""
 
 
 class SLAMBackend(Node):
@@ -86,7 +99,6 @@ class SLAMBackend(Node):
         self.reprojection_threshold = 3.0  # pixels
         self.min_inliers = 30
         self.min_inlier_ratio = 0.5
-
 
         # Keyframe management
         self.keyframes = []
@@ -196,8 +208,8 @@ class SLAMBackend(Node):
             self.save_keyframe(pose, covariance_2d, timestamp)
 
     def calculate_relative_covariance(
-        self, previous_pose, current_pose,
-        previous_covariance, current_covariance):
+            self, previous_pose, current_pose,
+            previous_covariance, current_covariance):
 
         theta = previous_pose.theta()
 
@@ -210,15 +222,15 @@ class SLAMBackend(Node):
         # Jacobian with respect to previous pose
         J1 = np.array([
             [-c, -s, -s*dx + c*dy],
-            [ s, -c, -c*dx - s*dy],
-            [ 0,  0, -1]
+            [s, -c, -c*dx - s*dy],
+            [0,  0, -1]
         ])
 
         # Jacobian with respect to current pose
         J2 = np.array([
-            [ c, s, 0],
+            [c, s, 0],
             [-s, c, 0],
-            [ 0, 0, 1]
+            [0, 0, 1]
         ])
 
         # Approximate relative covariance
@@ -236,9 +248,9 @@ class SLAMBackend(Node):
         sr = sin(relative_theta)
 
         T = np.array([
-            [ cr, sr, 0],
+            [cr, sr, 0],
             [-sr, cr, 0],
-            [  0,  0, 1]
+            [0,  0, 1]
         ])
 
         relative_covariance = T @ relative_covariance @ T.T
@@ -360,7 +372,7 @@ class SLAMBackend(Node):
         )
 
     def add_loop_closure(
-        self, previous_id, current_id, relative_pose):
+            self, previous_id, current_id, relative_pose):
 
         self.graph.add(
             gtsam.BetweenFactorPose2(
@@ -407,7 +419,6 @@ class SLAMBackend(Node):
             path.poses.append(pose)
 
         self.path_publisher.publish(path)
-
 
     def visual_keyframe_callback(self, msg):
 
@@ -503,13 +514,12 @@ class SLAMBackend(Node):
             ):
                 break
 
-
     def decompress_descriptors(self, compressed_data):
 
         data = bytes(compressed_data)
 
         if len(data) <= 12:
-            raise ValueError("Invalid compressed descriptors")
+            raise ValueError('Invalid compressed descriptors')
 
         # Extract matrix information
         rows, cols, cv_type = struct.unpack('<iii', data[-12:])
@@ -521,10 +531,10 @@ class SLAMBackend(Node):
         }
 
         if cv_type not in dtype_map:
-            raise ValueError(f"Unsupported descriptor type: {cv_type}")
+            raise ValueError(f'Unsupported descriptor type: {cv_type}')
 
         if rows <= 0 or cols <= 0:
-            raise ValueError("Invalid descriptor dimensions")
+            raise ValueError('Invalid descriptor dimensions')
 
         dtype = dtype_map[cv_type]
 
@@ -534,7 +544,7 @@ class SLAMBackend(Node):
         expected_size = rows * cols * np.dtype(dtype).itemsize
 
         if len(raw_data) != expected_size:
-            raise ValueError("Descriptor size mismatch")
+            raise ValueError('Descriptor size mismatch')
 
         # Convert bytes into a NumPy matrix
         descriptors = np.frombuffer(raw_data, dtype=dtype)
@@ -780,7 +790,7 @@ class SLAMBackend(Node):
         return graph_id
 
     def add_visual_loop_closure(self, previous_id, current_id,
-                            dx, dy, dtheta):
+                                dx, dy, dtheta):
 
         # Associate both visual keyframes with graph vertices
         previous_graph_id = self.associate_graph_keyframe(previous_id)
@@ -828,7 +838,6 @@ class SLAMBackend(Node):
         )
 
         return True
-
 
 
 def main(args=None):

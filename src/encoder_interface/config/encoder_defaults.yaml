@@ -1,0 +1,7 @@
+encoder_interface:
+  ros__parameters:
+    wheel_names: ['wheel_left', 'wheel_right']
+    ticks_per_rev: 1024.0
+    publish_rate_hz: 50.0
+    driver_type: 'simulated'
+    driver_params: ''

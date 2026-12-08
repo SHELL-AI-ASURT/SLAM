@@ -18,3 +18,7 @@ cmake-build-*/
 *.db3
 *.mcap
 *.bag
+
+# Python
+__pycache__/
+*.pyc
