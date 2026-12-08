@@ -23,8 +23,8 @@ slam_mapper_node:
     grid_origin_y: -100.0      # meters
 
     # Log-odds parameters
-    p_occ: 0.90
-    p_free: 0.30
+    p_occ: 0.70
+    p_free: 0.40
     log_odds_min: -4.0
     log_odds_max: 4.0
 
@@ -34,7 +34,8 @@ slam_mapper_node:
     z_max: 1.85
     min_range: 0.80
     max_range: 30.0
-    num_angular_bins: 720
+    free_range: 15.0
+    num_angular_bins: 360
 
     # Publishing & keyframe caching
     map_publish_rate_hz: 2.0

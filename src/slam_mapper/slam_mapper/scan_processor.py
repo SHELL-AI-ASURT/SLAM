@@ -9,14 +9,15 @@ class ScanConfig:
     z_max: float = 1.85
     min_range: float = 0.8
     max_range: float = 30.0
-    num_bins: int = 720
+    num_bins: int = 360
 
 
 def pointcloud_to_2d_scan(points: np.ndarray, cfg: ScanConfig, sensor_offset: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> tuple[np.ndarray, np.ndarray]:
     """Convert a 3D LiDAR point cloud to a 2D virtual polar scan."""
 
-    # Generate angles for the scan bins
-    angles = np.linspace(-np.pi, np.pi, cfg.num_bins, endpoint=False, dtype=np.float32)
+    # Generate bin-center angles for the scan bins
+    bin_half_width = np.float32(np.pi / cfg.num_bins)
+    angles = np.linspace(-np.pi, np.pi, cfg.num_bins, endpoint=False, dtype=np.float32) + bin_half_width
     # Initialize the scan ranges' distances to infinity
     ranges = np.full(cfg.num_bins, np.inf, dtype=np.float32)
 

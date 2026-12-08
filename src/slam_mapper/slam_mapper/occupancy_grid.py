@@ -12,8 +12,8 @@ class OccupancyGridConfig:
     resolution: float = 0.10  # meters per cell
     origin_x: float = -100.0   # meters
     origin_y: float = -100.0   # meters
-    p_occ: float = 0.9        # probability of occupancy for a hit
-    p_free: float = 0.3       # probability of occupancy for a miss
+    p_occ: float = 0.70       # probability of occupancy for a hit (~+0.85 log-odds)
+    p_free: float = 0.40      # probability of occupancy for a miss (~-0.41 log-odds)
     log_ods_max: float = 4.0       # maximum log-odds value
     logs_ods_min: float = -4.0      # minimum log-odds value
 
@@ -46,7 +46,8 @@ class OccupancyGrid:
         
         is_hit = np.isfinite(ranges) & (ranges > 0.0) & (ranges < max_range)
 
-        ray_ranges = np.where(np.isinf(ranges), free_range, ranges)
+        clear_dist = min(free_range, max_range)
+        ray_ranges = np.minimum(np.where(np.isinf(ranges), clear_dist, ranges), max_range)
         valid = np.isfinite(ray_ranges) & (ray_ranges > 0.0)
         valid_hits = is_hit[valid]
         valid_angles = angles[valid]
@@ -59,7 +60,9 @@ class OccupancyGrid:
         hit_xs = pose_x + valid_ranges * np.cos(world_angles)
         hit_ys = pose_y + valid_ranges * np.sin(world_angles)
 
-
+        # Deduplicate per scan: each cell updates at most once, and wall hits win over free rays
+        free_cells: set[tuple[int, int]] = set()
+        occ_cells: set[tuple[int, int]] = set()
 
         for is_obstacle, hx_w, hy_w in zip(valid_hits, hit_xs, hit_ys):
             hx, hy = self.world_to_grid(float(hx_w), float(hy_w))
@@ -70,11 +73,20 @@ class OccupancyGrid:
             for cx, cy in cells[:-1]:
                 if not self.in_bounds(cx, cy):
                     break
-                self.update_cell(cx, cy, self.l_free)
+                free_cells.add((cx, cy))
 
             ex, ey = cells[-1]
             if self.in_bounds(ex, ey):
-                self.update_cell(ex, ey, self.l_occ if is_obstacle else self.l_free)
+                if is_obstacle:
+                    occ_cells.add((ex, ey))
+                else:
+                    free_cells.add((ex, ey))
+
+        free_cells -= occ_cells
+        for cx, cy in free_cells:
+            self.update_cell(cx, cy, self.l_free)
+        for ex, ey in occ_cells:
+            self.update_cell(ex, ey, self.l_occ)
 
 
 

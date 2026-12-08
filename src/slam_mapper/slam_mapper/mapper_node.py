@@ -47,8 +47,8 @@ class SlamMapperNode(Node):
         self.declare_parameter('grid_height', 2000)
         self.declare_parameter('grid_origin_x', -100.0)
         self.declare_parameter('grid_origin_y', -100.0)
-        self.declare_parameter('p_occ', 0.9)
-        self.declare_parameter('p_free', 0.3)
+        self.declare_parameter('p_occ', 0.70)
+        self.declare_parameter('p_free', 0.40)
         self.declare_parameter('log_odds_min', -4.0)
         self.declare_parameter('log_odds_max', 4.0)
 
@@ -56,7 +56,8 @@ class SlamMapperNode(Node):
         self.declare_parameter('z_max', 1.85)
         self.declare_parameter('min_range', 0.80)
         self.declare_parameter('max_range', 30.0)
-        self.declare_parameter('num_angular_bins', 720)
+        self.declare_parameter('free_range', 15.0)
+        self.declare_parameter('num_angular_bins', 360)
         self.declare_parameter('map_publish_rate_hz', 2.0)
 
         # 2. Read parameters & initialize core modules
@@ -89,6 +90,7 @@ class SlamMapperNode(Node):
             logs_ods_min=float(self.get_parameter('log_odds_min').value),
         )
         self.grid = OccupancyGrid(grid_cfg)
+        self.free_range = float(self.get_parameter('free_range').value)
 
         # 3. Runtime state
         self.latest_pose: Optional[tuple[float, float, float]] = None
@@ -156,7 +158,7 @@ class SlamMapperNode(Node):
 
         angles, ranges = pointcloud_to_2d_scan(points, self.scan_cfg, offset)
         self.grid.integrate_scan(
-            pose_x, pose_y, pose_theta, angles, ranges, self.scan_cfg.max_range
+            pose_x, pose_y, pose_theta, angles, ranges, self.scan_cfg.max_range, self.free_range
         )
         self.map_dirty = True
         if not self.has_published_first_map:

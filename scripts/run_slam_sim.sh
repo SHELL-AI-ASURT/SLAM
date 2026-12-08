@@ -12,7 +12,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SLAM_WS="$(cd "${SCRIPT_DIR}/.." && pwd)"
-SIM_DIR="${SIM_DIR:-~/shell_urban_simulator}"
+SIM_DIR="${SIM_DIR:-/media/re-l/PATHOS-II/Racing team/shell_urban_simulator}"
 RVIZ_CONFIG="${SCRIPT_DIR}/slam_viz.rviz"
 
 START_SIM=true
