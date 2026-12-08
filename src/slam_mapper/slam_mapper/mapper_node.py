@@ -4,6 +4,7 @@ from math import atan2
 from typing import Optional
 
 from nav_msgs.msg import OccupancyGrid as OccupancyGridMsg, Odometry
+import numpy as np
 import rclpy
 from rclpy.duration import Duration
 from rclpy.node import Node
@@ -92,6 +93,7 @@ class SlamMapperNode(Node):
         # 3. Runtime state
         self.latest_pose: Optional[tuple[float, float, float]] = None
         self.map_dirty = False
+        self.has_published_first_map = False
 
         # 4. TF2 listener for base_link <- velodyne_link extrinsics
         self.tf_buffer = Buffer()
@@ -147,15 +149,18 @@ class SlamMapperNode(Node):
         pose_x, pose_y, pose_theta = self.latest_pose
         offset = self.lookup_sensor_offset(msg.header.frame_id)
 
-        points = pc2.read_points_numpy(msg, field_names=('x', 'y', 'z'), skip_nans=True)
-        if points.size == 0:
+        raw = pc2.read_points(msg, field_names=('x', 'y', 'z'), skip_nans=True)
+        if raw.size == 0:
             return
+        points = np.column_stack((raw['x'], raw['y'], raw['z'])).astype(np.float32, copy=False)
 
         angles, ranges = pointcloud_to_2d_scan(points, self.scan_cfg, offset)
         self.grid.integrate_scan(
             pose_x, pose_y, pose_theta, angles, ranges, self.scan_cfg.max_range
         )
         self.map_dirty = True
+        if not self.has_published_first_map:
+            self.publish_map()
 
     def publish_map(self) -> None:
         if not self.map_dirty:
@@ -177,9 +182,10 @@ class SlamMapperNode(Node):
         msg.info.origin.position.z = 0.0
         msg.info.origin.orientation.w = 1.0
 
-        msg.data = self.grid.to_ros_data().tolist()
+        msg.data.frombytes(self.grid.to_ros_data().tobytes())
         self.map_pub.publish(msg)
         self.map_dirty = False
+        self.has_published_first_map = True
 
 
 def main(args=None) -> None:

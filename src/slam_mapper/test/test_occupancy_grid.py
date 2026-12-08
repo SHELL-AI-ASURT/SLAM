@@ -75,7 +75,28 @@ def test_max_range_does_not_create_phantom_wall():
     mx, my = grid.world_to_grid(2.5, 0.0)
     hx, hy = grid.world_to_grid(5.0, 0.0)
     assert grid.log_odds[my, mx] < 0.0
-    assert not grid.visited[hy, hx]
+    assert grid.log_odds[hy, hx] < 0.0  # Free, not occupied (no phantom wall)
+
+
+def test_inf_ray_clears_only_up_to_free_range():
+    cfg = OccupancyGridConfig(width=80, height=40, resolution=0.5, origin_x=-5.0, origin_y=-10.0)
+    grid = OccupancyGrid(cfg)
+
+    grid.integrate_scan(
+        0.0, 0.0, 0.0,
+        angles=np.array([0.0], dtype=np.float32),
+        ranges=np.array([np.inf], dtype=np.float32),
+        max_range=30.0,
+        free_range=15.0,
+    )
+
+    near_x, near_y = grid.world_to_grid(10.0, 0.0)
+    edge_x, edge_y = grid.world_to_grid(15.0, 0.0)
+    far_x, far_y = grid.world_to_grid(20.0, 0.0)
+
+    assert grid.log_odds[near_y, near_x] < 0.0   # Free inside free_range
+    assert grid.log_odds[edge_y, edge_x] < 0.0   # Free at edge (no phantom wall)
+    assert not grid.visited[far_y, far_x]        # Still unknown beyond free_range
 
 
 def test_dynamic_obstacle_clears_after_moving_away():

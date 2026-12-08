@@ -39,15 +39,18 @@ class OccupancyGrid:
 
     
     # max_range is the lidar's maximum range, discards hits beyond this range
-    def integrate_scan(self, pose_x: float, pose_y: float , pose_theta: float, angles: np.ndarray, ranges: np.ndarray, max_range:float = 30.0):
+    def integrate_scan(self, pose_x: float, pose_y: float , pose_theta: float, angles: np.ndarray, ranges: np.ndarray, max_range:float = 30.0, free_range:float = 15.0):
         rx, ry = self.world_to_grid(pose_x, pose_y)
         if not self.in_bounds(rx, ry):
             return  # Vehicle pose is out of bounds, skip integration
         
-        
-        valid = np.isfinite(ranges) & (ranges > 0.0)
+        is_hit = np.isfinite(ranges) & (ranges > 0.0) & (ranges < max_range)
+
+        ray_ranges = np.where(np.isinf(ranges), free_range, ranges)
+        valid = np.isfinite(ray_ranges) & (ray_ranges > 0.0)
+        valid_hits = is_hit[valid]
         valid_angles = angles[valid]
-        valid_ranges = ranges[valid]
+        valid_ranges = ray_ranges[valid]
 
         if valid_ranges.size == 0:
             return  # No valid ranges to integrate
@@ -58,7 +61,7 @@ class OccupancyGrid:
 
 
 
-        for r, hx_w, hy_w in zip(valid_ranges, hit_xs, hit_ys):
+        for is_obstacle, hx_w, hy_w in zip(valid_hits, hit_xs, hit_ys):
             hx, hy = self.world_to_grid(float(hx_w), float(hy_w))
             cells = bresenham(rx, ry, hx, hy)
             if not cells:
@@ -70,8 +73,8 @@ class OccupancyGrid:
                 self.update_cell(cx, cy, self.l_free)
 
             ex, ey = cells[-1]
-            if r < max_range and self.in_bounds(ex, ey):
-                self.update_cell(ex, ey, self.l_occ)
+            if self.in_bounds(ex, ey):
+                self.update_cell(ex, ey, self.l_occ if is_obstacle else self.l_free)
 
 
 
