@@ -222,7 +222,7 @@ JAZZY_BUILD="${SLAM_WS}/build/jazzy"
 JAZZY_INSTALL="${SLAM_WS}/install/jazzy"
 JAZZY_LOG="${SLAM_WS}/log/jazzy"
 
-PKGS_TO_BUILD=(slam_sensor_fusion slam_mapper)
+PKGS_TO_BUILD=(slam_interfaces slam_sensor_fusion slam_mapper)
 if [[ "$WITH_WHEEL_SIM" == true ]]; then
   PKGS_TO_BUILD+=(encoder_interface wheel_odometry)
 fi

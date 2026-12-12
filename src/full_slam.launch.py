@@ -41,5 +41,20 @@ def generate_launch_description():
             executable='slam_backend_node',
             name='slam_backend',
             output='screen'
+        ),
+
+                # 6. LiDAR Odometry
+        Node(
+            package='lidar_odometry',
+            executable='lidar_odom_node', # Replace with actual name
+            name='lidar_odometry',
+            output='screen'
+        ),
+                # 7. SLAM Mapper
+        Node(
+            package='slam_mapper',
+            executable='slam_mapper_node', # Replace with actual name
+            name='slam_mapper',
+            output='screen'
         )
     ])
