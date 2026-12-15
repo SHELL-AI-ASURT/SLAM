@@ -1,16 +1,19 @@
 FROM ros:humble-ros-base
 
-# Install system dependencies
+WORKDIR /workspace
+
+# Install system and ROS dependencies
 RUN apt-get update && apt-get install -y \
     python3-pytest \
     python3-pip \
+    python3-opencv \
+    ros-humble-rtabmap-msgs \
+    ros-humble-teleop-twist-keyboard \
+    ros-humble-rmw-cyclonedds-cpp \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies (GTSAM and NumPy 1.x for OpenCV compatibility)
-RUN pip install gtsam "numpy<2" --break-system-packages
+# Python dependencies (GTSAM, Open3D, NumPy 1.x, setuptools<80 for colcon)
+RUN pip install gtsam "numpy<2" "setuptools<80" open3d \
+    --break-system-packages --ignore-installed
 
-# Set the working directory for when the container starts
-WORKDIR /workspace
-
-# Default command
 CMD ["bash"]

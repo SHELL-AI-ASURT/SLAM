@@ -1,0 +1,17 @@
+lidar_odometry:
+  ros__parameters:
+    input_topic: "/scan/points"
+    output_topic: "/lidar_odom"
+
+    odom_frame: "odom"
+    sensor_frame: "velodyne_link"
+
+    min_range: 0.5
+    max_range: 60.0
+    voxel_size: 0.3
+    max_corr_dist: 1.0
+    min_fitness: 0.3
+
+    pose_variance_x: 0.04
+    pose_variance_y: 0.04
+    pose_variance_yaw: 0.015

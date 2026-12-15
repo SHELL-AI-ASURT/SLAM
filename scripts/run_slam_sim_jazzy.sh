@@ -1,30 +1,5 @@
 #!/usr/bin/env bash
-# Launch shell_urban_simulator + SLAM stack (sensor_fusion + mapper) in a ROS 2 Jazzy Docker environment.
-#
-# Works BOTH ways automatically:
-#   1. Run on your HOST machine (no ROS needed on host):
-#        Starts the simulator Docker container (unless --no-sim) and runs this
-#        script inside the `slam-jazzy` Docker container with --net=host + X11.
-#   2. Run INSIDE an already-started Jazzy Docker container:
-#        Installs any missing Jazzy apt deps, builds into isolated build/jazzy &
-#        install/jazzy folders, waits for simulator topics, and launches SLAM.
-#
-# Usage:
-#   ./scripts/run_slam_sim_jazzy.sh                  # Full run (host launches Docker; inside Docker runs SLAM)
-#   ./scripts/run_slam_sim_jazzy.sh --no-sim         # Don't start simulator (attach to already-running sim)
-#   ./scripts/run_slam_sim_jazzy.sh --no-wait        # Don't wait for /scan/points & /odom before starting SLAM
-#   ./scripts/run_slam_sim_jazzy.sh --no-rviz        # Skip RViz2
-#   ./scripts/run_slam_sim_jazzy.sh --install-rviz   # Also apt-install ros-jazzy-rviz2 inside container if missing
-#   ./scripts/run_slam_sim_jazzy.sh --with-wheel-sim # Also build & start encoder_interface + wheel_odometry
-#   ./scripts/run_slam_sim_jazzy.sh --with-backend   # Also build & start slam_backend (GTSAM)
-#   ./scripts/run_slam_sim_jazzy.sh --rebuild        # Force colcon rebuild into build/jazzy & install/jazzy
-#   ./scripts/run_slam_sim_jazzy.sh --skip-deps      # Skip automatic apt dependency check inside container
-#
-# Environment overrides:
-#   DOCKER_IMAGE=slam-jazzy                 # Jazzy Docker image tag
-#   SIM_DIR=/path/to/shell_urban_simulator  # Path to simulator repo (default: ../shell_urban_simulator)
-#   ROS_DOMAIN_ID=0                         # DDS domain ID (must match simulator)
-#   RMW_IMPLEMENTATION=rmw_cyclonedds_cpp   # DDS middleware (must match simulator)
+# Launch shell_urban_simulator + SLAM stack (sensor_fusion + mapper) in a ROS 2 Docker environment.
 
 set -euo pipefail
 
@@ -32,7 +7,19 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SLAM_WS="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DEFAULT_SIM_DIR="$(cd "${SLAM_WS}/.." && pwd)/shell_urban_simulator"
 SIM_DIR="${SIM_DIR:-${DEFAULT_SIM_DIR}}"
-DOCKER_IMAGE="${DOCKER_IMAGE:-slam-jazzy}"
+
+# Detect ROS Distro if not set
+if [[ -z "${ROS_DISTRO:-}" ]]; then
+  if [[ -f /opt/ros/jazzy/setup.bash ]]; then
+    export ROS_DISTRO="jazzy"
+  elif [[ -f /opt/ros/humble/setup.bash ]]; then
+    export ROS_DISTRO="humble"
+  else
+    export ROS_DISTRO="jazzy" # fallback
+  fi
+fi
+
+DOCKER_IMAGE="${DOCKER_IMAGE:-slam-${ROS_DISTRO}}"
 RVIZ_CONFIG="${SCRIPT_DIR}/slam_viz.rviz"
 
 START_SIM=true
@@ -74,20 +61,16 @@ fi
 
 # ===========================================================================
 # HOST WRAPPER MODE:
-# If invoked on the host (not inside Docker and no native Jazzy installed),
-# optionally start the simulator Docker container and exec this script inside
-# the `slam-jazzy` Docker container.
 # ===========================================================================
-if [[ "$IN_DOCKER" == false && ! -f /opt/ros/jazzy/setup.bash ]]; then
+if [[ "$IN_DOCKER" == false ]]; then
   if ! command -v docker >/dev/null 2>&1; then
-    echo "[ERROR] Neither ROS 2 Jazzy (/opt/ros/jazzy/setup.bash) nor Docker was found." >&2
+    echo "[ERROR] Neither ROS 2 ${ROS_DISTRO} nor Docker was found." >&2
     exit 1
   fi
 
-  # Build the slam-jazzy image automatically if it doesn't exist yet
   if ! docker image inspect "${DOCKER_IMAGE}" >/dev/null 2>&1; then
-    echo "[INFO] Docker image '${DOCKER_IMAGE}' not found — building from docker/Dockerfile.jazzy..."
-    docker build -f "${SLAM_WS}/docker/Dockerfile.jazzy" -t "${DOCKER_IMAGE}" "${SLAM_WS}"
+    echo "[INFO] Docker image '${DOCKER_IMAGE}' not found — building from docker/Dockerfile.${ROS_DISTRO}..."
+    docker build -f "${SLAM_WS}/docker/Dockerfile.${ROS_DISTRO}" -t "${DOCKER_IMAGE}" "${SLAM_WS}"
   fi
 
   SIM_PID=""
@@ -96,7 +79,7 @@ if [[ "$IN_DOCKER" == false && ! -f /opt/ros/jazzy/setup.bash ]]; then
 
   host_cleanup() {
     echo ""
-    echo "[INFO] Stopping Jazzy SLAM container..."
+    echo "[INFO] Stopping SLAM container..."
     docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
     if [[ -n "${SIM_PID}" ]] && kill -0 "${SIM_PID}" 2>/dev/null; then
       kill -INT "${SIM_PID}" 2>/dev/null || true
@@ -108,7 +91,6 @@ if [[ "$IN_DOCKER" == false && ! -f /opt/ros/jazzy/setup.bash ]]; then
   }
   trap host_cleanup INT TERM EXIT
 
-  # Allow local X11 GUI forwarding for Gazebo & RViz2
   if [[ -n "${DISPLAY:-}" ]]; then
     xhost +local:docker >/dev/null 2>&1 || true
   fi
@@ -139,9 +121,6 @@ if [[ "$IN_DOCKER" == false && ! -f /opt/ros/jazzy/setup.bash ]]; then
     DOCKER_FLAGS+=(-it)
   fi
 
-  if [[ -n "${RMW_IMPLEMENTATION:-}" ]]; then
-    DOCKER_FLAGS+=(-e "RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION}")
-  fi
 
   if [[ -n "${DISPLAY:-}" ]]; then
     DOCKER_FLAGS+=(
@@ -149,33 +128,27 @@ if [[ "$IN_DOCKER" == false && ! -f /opt/ros/jazzy/setup.bash ]]; then
       -e "QT_X11_NO_MITSHM=1"
       -v /tmp/.X11-unix:/tmp/.X11-unix:rw
     )
-    # Pass DRI device for hardware-accelerated RViz2 if present
     if [[ -d /dev/dri ]]; then
       DOCKER_FLAGS+=(--device=/dev/dri:/dev/dri)
     fi
   fi
 
-  echo "[INFO] Launching ROS 2 Jazzy SLAM inside Docker image '${DOCKER_IMAGE}'..."
-  # Inside the container, simulator is already managed by the host, so pass --no-sim
+  echo "[INFO] Launching ROS 2 ${ROS_DISTRO} SLAM inside Docker image '${DOCKER_IMAGE}'..."
   docker run "${DOCKER_FLAGS[@]}" "${DOCKER_IMAGE}" \
     bash /workspace/scripts/run_slam_sim_jazzy.sh --no-sim ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
   exit $?
 fi
 
 # ===========================================================================
-# JAZZY ENVIRONMENT MODE (inside Jazzy Docker container or native Jazzy)
+# DOCKER ENVIRONMENT MODE
 # ===========================================================================
-if [[ ! -f /opt/ros/jazzy/setup.bash ]]; then
-  echo "[ERROR] ROS 2 Jazzy not found at /opt/ros/jazzy/setup.bash" >&2
+if [[ ! -f /opt/ros/${ROS_DISTRO}/setup.bash ]]; then
+  echo "[ERROR] ROS 2 ${ROS_DISTRO} not found at /opt/ros/${ROS_DISTRO}/setup.bash" >&2
   exit 1
 fi
 
-# ---------------------------------------------------------------------------
-# 1. Check / install missing Jazzy dependencies (ros:jazzy-ros-base is minimal)
-# ---------------------------------------------------------------------------
 if [[ "$SKIP_DEPS" == false ]]; then
   MISSING_APT=()
-
   check_pkg() {
     local dpkg_name="$1"
     if ! dpkg -s "$dpkg_name" >/dev/null 2>&1; then
@@ -184,20 +157,20 @@ if [[ "$SKIP_DEPS" == false ]]; then
   }
 
   check_pkg libeigen3-dev
-  check_pkg ros-jazzy-tf2-ros
-  check_pkg ros-jazzy-tf2-geometry-msgs
-  check_pkg ros-jazzy-sensor-msgs-py
-  check_pkg ros-jazzy-rmw-cyclonedds-cpp
-  check_pkg ros-jazzy-ament-cmake-gtest
+  check_pkg ros-${ROS_DISTRO}-tf2-ros
+  check_pkg ros-${ROS_DISTRO}-tf2-geometry-msgs
+  check_pkg ros-${ROS_DISTRO}-sensor-msgs-py
+  check_pkg ros-${ROS_DISTRO}-rmw-cyclonedds-cpp
+  check_pkg ros-${ROS_DISTRO}-ament-cmake-gtest
 
   if [[ "$INSTALL_RVIZ" == true && "$START_RVIZ" == true ]]; then
-    check_pkg ros-jazzy-rviz2
+    check_pkg ros-${ROS_DISTRO}-rviz2
   fi
 
   if [[ ${#MISSING_APT[@]} -gt 0 ]]; then
-    echo "[INFO] Missing Jazzy packages detected: ${MISSING_APT[*]}"
+    echo "[INFO] Missing packages detected: ${MISSING_APT[*]}"
     if [[ "$(id -u)" -eq 0 ]]; then
-      echo "[INFO] Installing missing Jazzy packages via apt-get..."
+      echo "[INFO] Installing missing packages via apt-get..."
       apt-get update -qq
       DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${MISSING_APT[@]}"
     else
@@ -214,32 +187,29 @@ if [[ "$SKIP_DEPS" == false ]]; then
   fi
 fi
 
-# ---------------------------------------------------------------------------
-# 2. Source Jazzy + Build into isolated Jazzy workspace dirs
-#    (keeps build/jazzy & install/jazzy separate from any Humble host build!)
-# ---------------------------------------------------------------------------
-JAZZY_BUILD="${SLAM_WS}/build/jazzy"
-JAZZY_INSTALL="${SLAM_WS}/install/jazzy"
-JAZZY_LOG="${SLAM_WS}/log/jazzy"
+# Use ROS_DISTRO for isolated build folders
+BUILD_DIR="${SLAM_WS}/build/${ROS_DISTRO}"
+INSTALL_DIR="${SLAM_WS}/install/${ROS_DISTRO}"
+LOG_DIR="${SLAM_WS}/log/${ROS_DISTRO}"
 
-PKGS_TO_BUILD=(slam_interfaces slam_sensor_fusion slam_mapper)
+PKGS_TO_BUILD=(slam_interfaces slam_sensor_fusion slam_mapper lidar_odometry)
 if [[ "$WITH_WHEEL_SIM" == true ]]; then
   PKGS_TO_BUILD+=(encoder_interface wheel_odometry)
 fi
 if [[ "$WITH_BACKEND" == true ]]; then
-  PKGS_TO_BUILD+=(slam_backend)
+  PKGS_TO_BUILD+=(slam_backend stereo_frontend)
 fi
 
 # shellcheck disable=SC1091
 set +u
-source /opt/ros/jazzy/setup.bash
+source /opt/ros/${ROS_DISTRO}/setup.bash
 
 NEED_BUILD="$FORCE_REBUILD"
-if [[ ! -f "${JAZZY_INSTALL}/setup.bash" ]]; then
+if [[ ! -f "${INSTALL_DIR}/setup.bash" ]]; then
   NEED_BUILD=true
 else
   for pkg in "${PKGS_TO_BUILD[@]}"; do
-    if [[ ! -d "${JAZZY_INSTALL}/${pkg}" ]]; then
+    if [[ ! -d "${INSTALL_DIR}/${pkg}" ]]; then
       NEED_BUILD=true
       break
     fi
@@ -247,43 +217,36 @@ else
 fi
 
 if [[ "$NEED_BUILD" == true ]]; then
-  echo "[INFO] Building Jazzy packages (${PKGS_TO_BUILD[*]}) into build/jazzy & install/jazzy..."
+  echo "[INFO] Building packages (${PKGS_TO_BUILD[*]}) into build/${ROS_DISTRO} & install/${ROS_DISTRO}..."
   (
     cd "${SLAM_WS}"
-    colcon --log-base "${JAZZY_LOG}" build \
-      --build-base "${JAZZY_BUILD}" \
-      --install-base "${JAZZY_INSTALL}" \
+    colcon --log-base "${LOG_DIR}" build \
+      --build-base "${BUILD_DIR}" \
+      --install-base "${INSTALL_DIR}" \
       --symlink-install \
       --packages-select "${PKGS_TO_BUILD[@]}"
   )
 fi
 
 # shellcheck disable=SC1091
-source "${JAZZY_INSTALL}/setup.bash"
+source "${INSTALL_DIR}/setup.bash"
 set -u
 
-# ---------------------------------------------------------------------------
-# 3. DDS / RMW Configuration (match shell_urban_simulator Docker container)
-# ---------------------------------------------------------------------------
+# DDS / RMW Configuration
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-0}"
+unset RMW_IMPLEMENTATION
 if ros2 pkg prefix rmw_cyclonedds_cpp >/dev/null 2>&1; then
-  export RMW_IMPLEMENTATION="${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}"
+  export RMW_IMPLEMENTATION="rmw_cyclonedds_cpp"
 else
-  export RMW_IMPLEMENTATION="${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}"
-  echo "[WARN] ros-jazzy-rmw-cyclonedds-cpp not installed; using ${RMW_IMPLEMENTATION}."
-  echo "       If simulator topics don't appear, install it with:"
-  echo "         apt-get update && apt-get install -y ros-jazzy-rmw-cyclonedds-cpp"
+  export RMW_IMPLEMENTATION="rmw_fastrtps_cpp"
+  echo "[WARN] CycloneDDS not installed; using ${RMW_IMPLEMENTATION}."
 fi
-echo "[INFO] ROS_DISTRO=${ROS_DISTRO:-jazzy} | ROS_DOMAIN_ID=${ROS_DOMAIN_ID} | RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION}"
+echo "[INFO] ROS_DISTRO=${ROS_DISTRO} | ROS_DOMAIN_ID=${ROS_DOMAIN_ID} | RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION}"
 
-# ---------------------------------------------------------------------------
-# 4. Clean shutdown handler
-# ---------------------------------------------------------------------------
 PIDS=()
-
 cleanup() {
   echo ""
-  echo "[INFO] Shutting down Jazzy SLAM nodes..."
+  echo "[INFO] Shutting down SLAM nodes..."
   for pid in "${PIDS[@]:-}"; do
     if kill -0 "$pid" 2>/dev/null; then
       kill -INT "$pid" 2>/dev/null || true
@@ -298,29 +261,21 @@ cleanup() {
 }
 trap cleanup INT TERM EXIT
 
-# ---------------------------------------------------------------------------
-# 5. Wait for Simulator Topics (running in host/companion Docker container)
-# ---------------------------------------------------------------------------
 if [[ "$WAIT_FOR_SIM" == true ]]; then
   echo "[INFO] Waiting for simulator topics (/scan/points & /odom)..."
-  echo "       (Start shell_urban_simulator on the host if not already running; pass --no-wait to skip)"
-  for i in $(seq 1 45); do
+  for i in $(seq 1 120); do
     TOPICS="$(ros2 topic list 2>/dev/null || true)"
     if grep -qx "/scan/points" <<<"$TOPICS" && grep -qx "/odom" <<<"$TOPICS"; then
       echo "[INFO] Simulator topics detected! (${i}s)"
       break
     fi
-    if [[ "$i" -eq 45 ]]; then
+    if [[ "$i" -eq 120 ]]; then
       echo "[WARN] Timed out waiting for /scan/points & /odom — starting SLAM nodes anyway."
-      echo "       Check that the simulator uses --net=host, ROS_DOMAIN_ID=${ROS_DOMAIN_ID}, and RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION}."
     fi
     sleep 1
   done
 fi
 
-# ---------------------------------------------------------------------------
-# 6. Start SLAM Nodes
-# ---------------------------------------------------------------------------
 if [[ "$WITH_WHEEL_SIM" == true ]]; then
   echo "[INFO] Starting encoder_interface & wheel_odometry..."
   ros2 launch encoder_interface encoder.launch.py &
@@ -329,35 +284,45 @@ if [[ "$WITH_WHEEL_SIM" == true ]]; then
   PIDS+=($!)
 fi
 
-echo "[INFO] Starting slam_sensor_fusion (fusing Gazebo /imu + /odom -> /slam/odometry/filtered)..."
+
+echo "[INFO] Starting lidar_odometry..."
+ros2 run lidar_odometry lidar_odom_node --ros-args \
+  -p input_topic:=/scan/points \
+  -p output_topic:=/lidar_odom \
+  -p odom_frame:=odom \
+  -p sensor_frame:=velodyne_link \
+  -p use_sim_time:=true &
+PIDS+=($!)
+
+echo "[INFO] Starting slam_sensor_fusion..."
 ros2 launch slam_sensor_fusion sensor_fusion.launch.py use_sim_time:=true &
 PIDS+=($!)
 
 sleep 1
 
-echo "[INFO] Starting slam_mapper (/scan/points + /slam/odometry/filtered -> /map)..."
+echo "[INFO] Starting slam_mapper..."
 ros2 launch slam_mapper mapper.launch.py use_sim_time:=true &
 PIDS+=($!)
 
 if [[ "$WITH_BACKEND" == true ]]; then
   sleep 1
-  echo "[INFO] Starting slam_backend (/slam/odometry/filtered -> /optimized_path)..."
+  echo "[INFO] Starting slam_backend..."
   ros2 run slam_backend slam_backend_node --ros-args -p use_sim_time:=true &
+  PIDS+=($!)
+  
+  echo "[INFO] Starting stereo_frontend..."
+  ros2 run stereo_frontend visual_keyframe_node --ros-args -p use_sim_time:=true &
   PIDS+=($!)
 fi
 
-# ---------------------------------------------------------------------------
-# 7. Start RViz2 (only if installed and DISPLAY is available)
-# ---------------------------------------------------------------------------
 if [[ "$START_RVIZ" == true ]]; then
   if ! command -v rviz2 >/dev/null 2>&1; then
-    echo "[INFO] rviz2 is not installed in this container — skipping RViz2."
-    echo "       Re-run with --install-rviz (with X11 forwarding) or run RViz2 on the host."
+    echo "[INFO] rviz2 is not installed — skipping RViz2."
   elif [[ -z "${DISPLAY:-}" ]]; then
-    echo "[INFO] DISPLAY is not set — skipping RViz2 (pass -e DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix to docker run)."
+    echo "[INFO] DISPLAY is not set — skipping RViz2."
   else
     sleep 1
-    echo "[INFO] Starting RViz2 with ${RVIZ_CONFIG}..."
+    echo "[INFO] Starting RViz2..."
     rviz2 -d "${RVIZ_CONFIG}" --ros-args -p use_sim_time:=true &
     PIDS+=($!)
   fi
@@ -365,11 +330,7 @@ fi
 
 echo ""
 echo "=================================================================="
-echo "  ROS 2 Jazzy SLAM stack is running!"
-echo "  Drive the car from another terminal with:"
-echo "    ros2 run teleop_twist_keyboard teleop_twist_keyboard"
-echo "  Inspect topics from another container terminal:"
-echo "    source ${JAZZY_INSTALL}/setup.bash && ros2 topic list"
+echo "  ROS 2 ${ROS_DISTRO} SLAM stack is running!"
 echo "  Press Ctrl+C here to stop all SLAM nodes cleanly."
 echo "=================================================================="
 echo ""

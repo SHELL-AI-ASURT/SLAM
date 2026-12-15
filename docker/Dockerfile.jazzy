@@ -1,17 +1,18 @@
 FROM ros:jazzy-ros-base
 
+WORKDIR /workspace
+
 # Install system and ROS dependencies
 RUN apt-get update && apt-get install -y \
     python3-pytest \
     python3-pip \
+    python3-opencv \
     ros-jazzy-rtabmap-msgs \
+    ros-jazzy-teleop-twist-keyboard \
+    ros-jazzy-rmw-cyclonedds-cpp \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies (GTSAM and NumPy 1.x for OpenCV compatibility)
-RUN pip install gtsam "numpy<2" --break-system-packages
-
-# Set the working directory for when the container starts
-WORKDIR /workspace
-
+RUN pip install gtsam "numpy<2" "setuptools<80" open3d --break-system-packages --ignore-installed
 # Default command
 CMD ["bash"]
