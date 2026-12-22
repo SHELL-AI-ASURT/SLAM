@@ -1,0 +1,21 @@
+rgbd_odometry:
+  ros__parameters:
+
+    use_sim_time: true
+
+    frame_id: base_link
+    odom_frame_id: visual_odom
+
+    publish_tf: false
+
+    approx_sync: true
+    topic_queue_size: 30
+    sync_queue_size: 30
+
+    qos: 1
+    qos_camera_info: 1
+
+    wait_imu_to_init: false
+    publish_null_when_lost: false
+
+    always_process_most_recent_frame: false

@@ -1,0 +1,4 @@
+std_msgs/Header header
+uint32 keyframe_id
+nav_msgs/Odometry odometry
+rtabmap_msgs/SensorData features
