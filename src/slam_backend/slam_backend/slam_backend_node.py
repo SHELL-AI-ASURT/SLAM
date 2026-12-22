@@ -7,6 +7,17 @@ from math import sqrt, atan2, sin, cos
 from slam_interfaces.msg import VisualKeyframe
 from message_filters import Subscriber, ApproximateTimeSynchronizer
 
+from slam_interfaces.msg import LidarKeyframe
+from sensor_msgs_py import point_cloud2
+from slam_backend.scan_context import (
+    generate_scan_context,
+    compare_scan_context
+)
+from slam_backend.lidar_registration import (
+    preprocess,
+    register
+)
+
 import gtsam
 import numpy as np
 
@@ -120,6 +131,66 @@ class SLAMBackend(Node):
         )
 
         self.get_logger().info('SLAM Backend started')
+
+        # LiDAR keyframe and fused odometry synchronization
+
+        self.sync_lidar_sub = Subscriber(
+            self,
+            LidarKeyframe,
+            '/lidar_keyframes'
+        )
+
+        self.sync_lidar_odom_sub = Subscriber(
+            self,
+            Odometry,
+            '/slam/odometry/filtered'
+        )
+
+        self.lidar_sync = ApproximateTimeSynchronizer(
+            [
+                self.sync_lidar_sub,
+                self.sync_lidar_odom_sub
+            ],
+            queue_size=100,
+            slop=0.1
+        )
+
+        self.lidar_sync.registerCallback(
+            self.synchronized_lidar_callback
+        )
+
+        # Store fused poses corresponding to LiDAR keyframes
+        self.lidar_fused_poses = {}
+
+        # LiDAR databases
+        self.lidar_keyframe_database = {}
+        self.lidar_pointcloud_database = {}
+
+        # Scan Context parameters
+        self.sc_num_rings = 20
+        self.sc_num_sectors = 60
+        self.sc_max_radius = 15.0
+        self.sc_lidar_height = 1.0
+
+        # LiDAR descriptor database
+        self.lidar_descriptor_database = {}
+
+        # LiDAR loop candidate detection
+        self.lidar_min_keyframe_gap = 10
+        self.lidar_min_similarity = 0.85
+        self.lidar_max_candidates = 3
+
+        # LiDAR ICP parameters
+        self.lidar_voxel_size = 0.3
+        self.lidar_max_corr_dist = 0.5
+        self.lidar_min_fitness = 0.70
+        self.lidar_max_rmse = 0.15
+
+        # LiDAR graph associations
+        self.lidar_graph_associations = {}
+        self.lidar_graph_offsets = {}
+
+        self.lidar_max_association_time = 1.5
 
     def publish_original_path(self):
 
@@ -503,6 +574,98 @@ class SLAMBackend(Node):
             ):
                 break
 
+    def lidar_keyframe_callback(self, msg):
+
+        keyframe_id = msg.keyframe_id
+
+        # Convert PointCloud2 to NumPy array
+        raw_points = point_cloud2.read_points(
+            msg.point_cloud,
+            field_names=('x', 'y', 'z'),
+            skip_nans=True
+        )
+
+        points = np.column_stack((
+            raw_points['x'],
+            raw_points['y'],
+            raw_points['z']
+        )).astype(np.float64)
+
+        # Remove invalid points
+        points = points[np.isfinite(points).all(axis=1)]
+
+        # Reject empty point clouds
+        if len(points) == 0:
+            self.get_logger().warn(
+                f'Empty LiDAR keyframe {keyframe_id}'
+            )
+            return
+
+        # Store complete keyframe message
+        self.lidar_keyframe_database[keyframe_id] = msg
+
+        # Associate LiDAR keyframe with graph keyframe
+        self.associate_lidar_graph_keyframe(keyframe_id)
+
+        # Generate Scan Context descriptor
+        descriptor = generate_scan_context(
+            points,
+            num_rings=self.sc_num_rings,
+            num_sectors=self.sc_num_sectors,
+            max_radius=self.sc_max_radius,
+            lidar_height=self.sc_lidar_height
+        )
+
+        # Store descriptor
+        self.lidar_descriptor_database[keyframe_id] = descriptor
+
+        self.get_logger().info(
+            f'Scan Context KF {keyframe_id} | '
+            f'Shape: {descriptor.shape} | '
+            f'Occupied cells: {np.count_nonzero(descriptor)} | '
+            f'Descriptors stored: '
+            f'{len(self.lidar_descriptor_database)}'
+        )
+
+        # Store point cloud
+        self.lidar_pointcloud_database[keyframe_id] = points
+
+        self.get_logger().info(
+            f'LiDAR keyframe {keyframe_id} received | '
+            f'Points: {len(points)} | '
+            f'Shape: {points.shape} | '
+            f'Database size: {len(self.lidar_keyframe_database)}'
+        )
+
+        # Detect potential LiDAR loop closures
+        candidates = self.detect_lidar_loop_candidates(
+            keyframe_id
+        )
+
+        for candidate in candidates:
+
+            self.get_logger().info(
+                f'LiDAR loop candidate: '
+                f'KF {candidate["previous_id"]} <-> '
+                f'KF {candidate["current_id"]} | '
+                f'Similarity: {candidate["similarity"]:.4f} | '
+                f'Shift: {candidate["shift"]}'
+            )
+
+            # Perform geometric verification
+            verified_loop = self.verify_lidar_loop(
+                candidate
+            )
+
+            if verified_loop is not None:
+
+                success = self.add_lidar_loop_closure(
+                    verified_loop
+                )
+
+                if success:
+                    break
+
 
     def decompress_descriptors(self, compressed_data):
 
@@ -826,6 +989,360 @@ class SLAMBackend(Node):
             f'Graph KF {previous_graph_id} <-> '
             f'Graph KF {current_graph_id}'
         )
+
+        return True
+
+    def detect_lidar_loop_candidates(self, current_id):
+
+        current_descriptor = (
+            self.lidar_descriptor_database[current_id]
+        )
+
+        candidates = []
+
+        for previous_id, previous_descriptor in (
+            self.lidar_descriptor_database.items()
+        ):
+
+            # Ignore recent keyframes
+            if (
+                current_id - previous_id
+                < self.lidar_min_keyframe_gap
+            ):
+                continue
+
+            similarity, shift = compare_scan_context(
+                previous_descriptor,
+                current_descriptor
+            )
+
+            # Reject low similarity
+            if similarity < self.lidar_min_similarity:
+                continue
+
+            candidates.append({
+                'previous_id': previous_id,
+                'current_id': current_id,
+                'similarity': similarity,
+                'shift': shift
+            })
+
+        # Sort from highest to lowest similarity
+        candidates.sort(
+            key=lambda candidate: candidate['similarity'],
+            reverse=True
+        )
+
+        return candidates[:self.lidar_max_candidates]
+
+    def verify_lidar_loop(self, candidate):
+
+        previous_id = candidate['previous_id']
+        current_id = candidate['current_id']
+        shift = candidate['shift']
+
+        # Retrieve the original point clouds
+        previous_points = (
+            self.lidar_pointcloud_database[previous_id]
+        )
+
+        current_points = (
+            self.lidar_pointcloud_database[current_id]
+        )
+
+        # Preprocess point clouds
+        previous_cloud = preprocess(
+            previous_points,
+            voxel_size=self.lidar_voxel_size
+        )
+
+        current_cloud = preprocess(
+            current_points,
+            voxel_size=self.lidar_voxel_size
+        )
+
+        # Reject insufficient point clouds
+        if (
+            len(previous_cloud.points) < 50 or
+            len(current_cloud.points) < 50
+        ):
+            return None
+
+        # Estimate relative yaw from Scan Context
+        yaw = shift * 2 * np.pi / self.sc_num_sectors
+
+        c = np.cos(yaw)
+        s = np.sin(yaw)
+
+        # Initial transformation guess
+        initial_transform = np.array([
+            [c, -s, 0, 0],
+            [s,  c, 0, 0],
+            [0,  0, 1, 0],
+            [0,  0, 0, 1]
+        ], dtype=np.float64)
+
+        # Perform ICP registration
+        transformation, fitness, rmse = register(
+            current_cloud,
+            previous_cloud,
+            max_corr_dist=self.lidar_max_corr_dist,
+            init=initial_transform
+        )
+
+        self.get_logger().info(
+            f'LiDAR ICP KF {previous_id} <-> '
+            f'{current_id} | '
+            f'Fitness: {fitness:.4f} | '
+            f'RMSE: {rmse:.4f}'
+        )
+
+        # Reject invalid or poor registration
+        if (
+            not np.isfinite(transformation).all() or
+            not np.isfinite(fitness) or
+            not np.isfinite(rmse) or
+            fitness < self.lidar_min_fitness or
+            rmse > self.lidar_max_rmse
+        ):
+
+            self.get_logger().info(
+                'LiDAR loop rejected'
+            )
+
+            return None
+
+        # Extract planar relative transformation
+        dx = transformation[0, 3]
+        dy = transformation[1, 3]
+
+        dtheta = np.arctan2(
+            transformation[1, 0],
+            transformation[0, 0]
+        )
+
+        self.get_logger().info(
+            f'LiDAR loop verified: '
+            f'KF {previous_id} <-> {current_id} | '
+            f'dx: {dx:.3f} | '
+            f'dy: {dy:.3f} | '
+            f'dtheta: {np.degrees(dtheta):.2f} deg'
+        )
+
+        return {
+            'previous_id': previous_id,
+            'current_id': current_id,
+            'transformation': transformation,
+            'fitness': fitness,
+            'rmse': rmse,
+            'dx': dx,
+            'dy': dy,
+            'dtheta': dtheta
+        }
+
+    def synchronized_lidar_callback(
+        self,
+        lidar_msg,
+        odom_msg
+    ):
+
+        keyframe_id = lidar_msg.keyframe_id
+
+        # Extract fused position
+        x = odom_msg.pose.pose.position.x
+        y = odom_msg.pose.pose.position.y
+
+        # Extract fused orientation
+        q = odom_msg.pose.pose.orientation
+
+        theta = np.arctan2(
+            2 * (q.w * q.z + q.x * q.y),
+            1 - 2 * (q.y**2 + q.z**2)
+        )
+
+        # Construct fused Pose2
+        fused_pose = gtsam.Pose2(
+            x,
+            y,
+            theta
+        )
+
+        # Store corresponding fused pose
+        self.lidar_fused_poses[keyframe_id] = fused_pose
+
+        # Calculate timestamp difference
+        lidar_time = (
+            lidar_msg.header.stamp.sec +
+            lidar_msg.header.stamp.nanosec * 1e-9
+        )
+
+        odom_time = (
+            odom_msg.header.stamp.sec +
+            odom_msg.header.stamp.nanosec * 1e-9
+        )
+
+        time_difference = abs(
+            lidar_time - odom_time
+        )
+
+        self.get_logger().info(
+            f'Synchronized LiDAR KF {keyframe_id} | '
+            f'Fused x: {x:.3f} | '
+            f'Fused y: {y:.3f} | '
+            f'Yaw: {np.degrees(theta):.2f} deg | '
+            f'Time difference: {time_difference:.4f} s'
+        )
+
+        # Continue existing LiDAR processing
+        self.lidar_keyframe_callback(lidar_msg)
+
+    def associate_lidar_graph_keyframe(self, lidar_id):
+
+        if lidar_id not in self.lidar_fused_poses:
+            return None
+
+        if lidar_id not in self.lidar_keyframe_database:
+            return None
+
+        if len(self.keyframe_timestamps) == 0:
+            return None
+
+        # Get LiDAR keyframe timestamp
+        stamp = self.lidar_keyframe_database[
+            lidar_id
+        ].header.stamp
+
+        lidar_time = (
+            stamp.sec + stamp.nanosec * 1e-9
+        )
+
+        # Calculate timestamp differences
+        time_differences = []
+
+        for graph_stamp in self.keyframe_timestamps:
+
+            graph_time = (
+                graph_stamp.sec +
+                graph_stamp.nanosec * 1e-9
+            )
+
+            time_differences.append(
+                abs(graph_time - lidar_time)
+            )
+
+        # Find nearest graph keyframe
+        graph_id = int(np.argmin(time_differences))
+
+        time_difference = time_differences[graph_id]
+
+        # Reject distant timestamps
+        if time_difference > self.lidar_max_association_time:
+            return None
+
+        # Retrieve corresponding poses
+        graph_pose = self.keyframes[graph_id]
+
+        lidar_pose = self.lidar_fused_poses[lidar_id]
+
+        # Calculate relative pose offset
+        offset = graph_pose.between(lidar_pose)
+
+        # Store association
+        self.lidar_graph_associations[lidar_id] = graph_id
+
+        self.lidar_graph_offsets[lidar_id] = offset
+
+        self.get_logger().info(
+            f'LiDAR KF {lidar_id} -> '
+            f'Graph KF {graph_id} | '
+            f'Time difference: {time_difference:.3f} s | '
+            f'Offset x: {offset.x():.3f} | '
+            f'Offset y: {offset.y():.3f} | '
+            f'Offset yaw: '
+            f'{np.degrees(offset.theta()):.2f} deg'
+        )
+
+        return graph_id
+
+    def add_lidar_loop_closure(self, verified_loop):
+
+        previous_id = verified_loop['previous_id']
+        current_id = verified_loop['current_id']
+
+        # Find corresponding graph keyframes
+        previous_graph_id = (
+            self.associate_lidar_graph_keyframe(previous_id)
+        )
+
+        current_graph_id = (
+            self.associate_lidar_graph_keyframe(current_id)
+        )
+
+        # Reject missing associations
+        if (
+            previous_graph_id is None or
+            current_graph_id is None
+        ):
+            return False
+
+        # Reject self-loop
+        if previous_graph_id == current_graph_id:
+            return False
+
+        # Prevent duplicate loop factors
+        pair = tuple(sorted([
+            previous_graph_id,
+            current_graph_id
+        ]))
+
+        if pair in self.added_loop_pairs:
+            return False
+
+        # Retrieve relative pose offsets
+        previous_offset = (
+            self.lidar_graph_offsets[previous_id]
+        )
+
+        current_offset = (
+            self.lidar_graph_offsets[current_id]
+        )
+
+        # Construct relative pose measured by ICP
+        lidar_relative_pose = gtsam.Pose2(
+            verified_loop['dx'],
+            verified_loop['dy'],
+            verified_loop['dtheta']
+        )
+
+        # Convert LiDAR relative pose into graph relative pose
+        graph_relative_pose = (
+            previous_offset
+            .compose(lidar_relative_pose)
+            .compose(current_offset.inverse())
+        )
+
+        # Insert loop closure factor
+        self.add_loop_closure(
+            previous_graph_id,
+            current_graph_id,
+            graph_relative_pose
+        )
+
+        # Record inserted loop
+        self.added_loop_pairs.add(pair)
+
+        self.get_logger().info(
+            f'LiDAR loop factor added: '
+            f'Graph KF {previous_graph_id} <-> '
+            f'Graph KF {current_graph_id} | '
+            f'dx: {graph_relative_pose.x():.3f} | '
+            f'dy: {graph_relative_pose.y():.3f} | '
+            f'dtheta: '
+            f'{np.degrees(graph_relative_pose.theta()):.2f} deg'
+        )
+
+        # Optimize the updated graph
+        self.optimize_graph()
 
         return True
 
