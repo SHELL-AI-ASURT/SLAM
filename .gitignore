@@ -18,3 +18,16 @@ cmake-build-*/
 *.db3
 *.mcap
 *.bag
+
+# Python generated files
+__pycache__/
+*.pyc
+*.pyo
+
+# ROS 2 generated directories
+/build/
+/install/
+/log/
+
+# Python virtual environment
+/venv/
