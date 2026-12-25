@@ -4,7 +4,7 @@ slam_mapper_node:
 
     # Topics
     pointcloud_topic: "/scan/points"
-    odom_topic: " /lidar_odom"
+    odom_topic: "/lidar_odom"
     optimized_path_topic: "/optimized_path"
     map_topic: "/map"
 

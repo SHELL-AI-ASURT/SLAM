@@ -27,8 +27,8 @@ setup(
         ],
     },
     entry_points={
-        'console_scripts': [
-            'mapper_node = slam_mapper.mapper_node:main',
-        ],
-    },
+    'console_scripts': [
+        'mapper_node = slam_mapper.mapper_node:main',
+    ],
+},
 )
